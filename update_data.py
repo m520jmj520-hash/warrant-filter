@@ -43,7 +43,8 @@ def detect_target_label(underlying):
 
 def main():
     tw_now = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None)
-    start_cutoff = (tw_now - timedelta(days=14)).replace(hour=0, minute=0, second=0, microsecond=0)
+    today_start = tw_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start_cutoff = today_start - timedelta(days=14)
     end_cutoff = tw_now.replace(hour=23, minute=59, second=59, microsecond=999999)
 
     resp = requests.get(URL, timeout=30)
@@ -65,11 +66,17 @@ def main():
                 continue
 
             matched_all += 1
-            start_raw = item.get("履約開始日") or ""
-            dt_start = parse_roc_7(start_raw)
 
-            # 嚴格只留近 14 天內（不抓未來日期、也不退回全部）
+            start_raw = item.get("履約開始日") or ""
+            end_raw = item.get("最後交易日") or ""
+            dt_start = parse_roc_7(start_raw)
+            dt_end = parse_roc_7(end_raw)
+
+            # 1. 履約開始需在近 14 天內且不含未來日
             if dt_start is None or not (start_cutoff <= dt_start <= end_cutoff):
+                continue
+            # 2. 必須有最後交易日、不能已過期、不能開始日比到期日還晚
+            if dt_end is None or dt_end < today_start or dt_start > dt_end:
                 continue
 
             code = str(item.get("權證代號") or "").strip()
@@ -89,7 +96,7 @@ def main():
                     "類型": w_type,
                     "履約開始日": fmt_roc(start_raw),
                     "出表日期": fmt_roc(item.get("出表日期")),
-                    "最後交易日": fmt_roc(item.get("最後交易日")),
+                    "最後交易日": fmt_roc(end_raw),
                     "標的商品": target_label,
                     "履約價": str(strike).strip(),
                 }
