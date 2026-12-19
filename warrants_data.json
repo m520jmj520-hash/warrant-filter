@@ -1,0 +1,11 @@
+{
+  "updated_at": "2026-12-19 09:18:49",
+  "issue_period": "-",
+  "source": "無可用來源",
+  "count": 0,
+  "errors": [
+    "富邦抓取失敗: HTTPSConnectionPool(host='brokerdj.fbs.com.tw', port=443): Max retries exceeded with url: /z/zk/zk7/zk702.djhtm (Caused by NameResolutionError(\"HTTPSConnection(host='brokerdj.fbs.com.tw', port=443): Failed to resolve 'brokerdj.fbs.com.tw' ([Errno -2] Name or service not known)\"))",
+    "TWSE 抓取失敗: TWSE 回傳非 JSON: '<!DOCTYPE html>\\n<html lang=\"zh-Hant-tw\">\\n<head>\\n\\n<meta charset=\"utf-8\">\\n<meta name=\"viewport\" content=\"width=device-widt'"
+  ],
+  "warrants": []
+}
