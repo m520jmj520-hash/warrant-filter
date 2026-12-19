@@ -1,84 +1,132 @@
-import io
-import re
+import json
+import os
 import pandas as pd
-import requests
-from bs4 import BeautifulSoup
 import streamlit as st
 
 st.set_page_config(page_title="新發行權證快篩", page_icon="📈", layout="wide")
 
+st.markdown(
+    """
+    <style>
+    .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 2rem;
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+    .info-box {
+        background-color: #1E2530;
+        border-left: 4px solid #4DA6FF;
+        padding: 12px 15px;
+        border-radius: 6px;
+        margin-bottom: 16px;
+        font-size: 0.92rem;
+        line-height: 1.6;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 SHARE_LINK = "https://share.google/Ki0mv3zFVLJEcHFMH"
-TARGET_CODES = ["0050", "00631L", "00632R"]
 
 st.title("📊 新發行權證快篩器")
+
+# 讀取排程產生的 JSON 檔案
+if not os.path.exists("warrants_data.json"):
+    st.warning("⏳ 尚未產生資料檔！請先到 GitHub 的「Actions」分頁手動執行一次更新排程。")
+    st.markdown(f"🔗 **原始網頁連結**：[點此開啟權證市場重要訊息]({SHARE_LINK})")
+    st.stop()
+
+with open("warrants_data.json", "r", encoding="utf-8") as f:
+    payload = json.load(f)
+
+issue_period = payload.get("issue_period", "-")
+updated_at = payload.get("updated_at", "-")
+source_name = payload.get("source", "-")
+warrants = payload.get("warrants", [])
+
 st.markdown(
-    f"🔗 **資料來源**：[點此開啟權證市場重要訊息]({SHARE_LINK})（系統頁因網域/雲端限制未提供直連）"
+    f"""
+    <div class="info-box">
+        🗓️ <b>發行期間：</b> {issue_period}<br>
+        🕒 <b>排程最後更新：</b> {updated_at}（來源：{source_name}）<br>
+        🔗 <b>原始網頁連結：</b> <a href="{SHARE_LINK}" target="_blank">點此開啟權證市場重要訊息</a>
+    </div>
+    """,
+    unsafe_allow_html=True,
 )
 
-st.info(
-    "目前 Streamlit 雲端無法直接抓取券商系統頁[span_9](start_span)[span_9](end_span)。"
-    "你可以先點上方連結查看，若要篩選請在下方貼上表格內容或上傳 CSV/TSV。"
-)
+if not warrants:
+    st.info("目前資料檔中沒有符合 0050 / 00631L / 00632R 的權證。")
+    st.stop()
 
-issue_period = st.text_input("發行期間（可手動填入網頁顯示的期間）", value="")
+df = pd.DataFrame(warrants)
 
-uploaded_file = st.file_uploader("上傳權證清單檔案（CSV / TSV）", type=["csv", "tsv", "txt"])
-pasted_text = st.text_area("或直接貼上複製的權證表格內容", height=160)
+# 篩選器
+c1, c2, c3 = st.columns([2, 1, 1])
+with c1:
+    selected_targets = st.multiselect(
+        "選擇標的商品",
+        options=["0050元大台灣50", "00631L元大台灣50正2", "00632R元大台灣50反1"],
+        default=["0050元大台灣50", "00631L元大台灣50正2", "00632R元大台灣50反1"],
+    )
+with c2:
+    warrant_type = st.selectbox("權證類型", ["全部 (認購+認售)", "認購", "認售"])
+with c3:
+    view_mode = st.radio("顯示模式", ["📱 手機卡片網格", "📋 完整表格"], horizontal=True)
 
-df = pd.DataFrame()
-if uploaded_file is not None:
-    raw = uploaded_file.getvalue().decode("utf-8", errors="ignore")
-    sep = "\t" if "\t" in raw.splitlines()[0] else "," if raw else "\t"
-    try:
-        df = pd.read_csv(io.StringIO(raw), sep=sep)
-    except Exception:
-        df = pd.DataFrame()
-elif pasted_text.strip():
-    lines = [ln.strip() for ln in pasted_text.strip().splitlines() if ln.strip()]
-    rows = []
-    for ln in lines:
-        parts = re.split(r"\t+|\s{2,}", ln)
-        if len(parts) >= 7:
-            rows.append(parts[:8])
-    if rows:
-        cols = ["權證代碼", "權證名稱", "類型", "發行日期", "上市日期", "到期日期", "標的商品", "履約價"][: len(rows[0])]
-        df = pd.DataFrame(rows, columns=cols)
+if selected_targets:
+    codes = [t.split("元")[0].split("大")[0] for t in selected_targets]
+    df_filtered = df[df["標的商品"].astype(str).str.contains("|".join(codes), na=False)]
+else:
+    df_filtered = df.iloc[0:0]
 
-if not df.empty:
-    target_col = "標的商品" if "標的商品" in df.columns else df.columns[-2]
-    type_col = "類型" if "類型" in df.columns else None
+if warrant_type != "全部 (認購+認售)":
+    df_filtered = df_filtered[df_filtered["類型"] == warrant_type]
 
-    c1, c2, c3 = st.columns([2, 1, 1])
-    with c1:
-        selected = st.multiselect(
-            "標的商品",
-            ["0050元大台灣50", "00631L元大台灣50正2", "00632R元大台灣50反1"],
-            default=["0050元大台灣50", "00631L元大台灣50正2", "00632R元大台灣50反1"],
-        )
-    with c2:
-        w_type = st.selectbox("類型", ["全部", "認購", "認售"])
-    with c3:
-        mode = st.radio("顯示", ["卡片網格", "表格"], horizontal=True)
+st.subheader(f"✅ 符合條件共 {len(df_filtered)} 檔權證")
 
-    codes = [s.split("元")[0].split("大")[0] for s in selected]
-    mask = df[target_col].astype(str).str.contains("|".join(codes) if codes else "^$", na=False)
-    filtered = df[mask].copy()
-    if type_col and w_type != "全部":
-        filtered = filtered[filtered[type_col].astype(str).str.contains(w_type, na=False)]
-
-    if issue_period:
-        st.caption(f"發行期間：{issue_period}")
-    st.subheader(f"符合條件：{len(filtered)} 檔")
-
-    if mode == "卡片網格" and not filtered.empty:
+if df_filtered.empty:
+    st.info("沒有找到符合所選條件的權證。")
+else:
+    if view_mode == "📱 手機卡片網格":
         cols = st.columns(2)
-        for i, (_, r) in enumerate(filtered.iterrows()):
-            with cols[i % 2]:
+        for idx, (_, row) in enumerate(df_filtered.iterrows()):
+            is_call = row["類型"] == "認購"
+            badge_color = "#FF4B4B" if is_call else "#00C853"
+            border_color = "#FF4B4B" if is_call else "#00C853"
+
+            with cols[idx % 2]:
                 st.markdown(
-                    f"**{r.iloc[0]}** {r.iloc[1] if len(r) > 1 else ''}  \n"
-                    f"標的：{r[target_col]}  \n"
-                    f"類型：{r[type_col] if type_col else '-'}｜履約價：{r.iloc[-1]}"
+                    f"""
+                    <div style="
+                        border: 1px solid #333;
+                        border-top: 4px solid {border_color};
+                        border-radius: 10px;
+                        padding: 12px;
+                        margin-bottom: 12px;
+                        background-color: #161B22;
+                    ">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <span style="font-size:1.05rem; font-weight:bold; color:#FFFFFF;">{row['權證代碼']} {row['權證名稱']}</span>
+                            <span style="background-color:{badge_color}; color:white; padding:2px 8px; border-radius:4px; font-size:0.8rem; font-weight:bold;">{row['類型']}</span>
+                        </div>
+                        <div style="color:#A0AEC0; font-size:0.85rem; margin-top:4px;">
+                            標的：<b>{row['標的商品']}</b>
+                        </div>
+                        <hr style="margin:8px 0; border-color:#2D3748;">
+                        <div style="display:flex; justify-content:space-between; font-size:0.85rem; color:#E2E8F0;">
+                            <span>履約價：<b style="color:#F6E05E; font-size:0.95rem;">{row['履約價']}</b></span>
+                            <span>發行：{row['發行日期']}</span>
+                        </div>
+                        <div style="display:flex; justify-content:space-between; font-size:0.8rem; color:#A0AEC0; margin-top:4px;">
+                            <span>上市：{row['上市日期']}</span>
+                            <span>到期：{row['到期日期']}</span>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
                 )
-                st.divider()
     else:
-        st.dataframe(filtered, use_container_width=True, hide_index=True)
+        st.dataframe(df_filtered, use_container_width=True, hide_index=True)
