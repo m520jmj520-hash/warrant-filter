@@ -6,6 +6,21 @@ import streamlit as st
 st.set_page_config(page_title="新發行權證快篩器", page_icon="📊", layout="wide")
 
 DATA_PATH = Path("warrants_data.json")
+BASE_TARGETS = [
+    "0050 元大台灣50",
+    "00631L 元大台灣50正2",
+    "00632R 元大台灣50反1",
+]
+REQUIRED_COLS = [
+    "權證代碼",
+    "權證名稱",
+    "類型",
+    "履約開始日",
+    "出表日期",
+    "最後交易日",
+    "標的商品",
+    "履約價",
+]
 
 
 def load_data():
@@ -17,6 +32,19 @@ def load_data():
         return {}
 
 
+def normalize_target(val):
+    text = str(val or "").strip()
+    if "中國" in text or "A50" in text or "陸" in text:
+        return ""
+    if "反1" in text or "00632R" in text:
+        return "00632R 元大台灣50反1"
+    if "正2" in text or "00631L" in text:
+        return "00631L 元大台灣50正2"
+    if "台灣50" in text or "0050" in text:
+        return "0050 元大台灣50"
+    return text
+
+
 data = load_data()
 warrants = data.get("warrants", [])
 df = pd.DataFrame(warrants)
@@ -26,19 +54,30 @@ st.title("📊 新發行權證快篩器")
 st.info(
     f"📅 發行期間：{data.get('issue_period', '-')}\n\n"
     f"🕒 排程最後更新：{data.get('updated_at', '-')}（來源：{data.get('source', '-')}）\n\n"
-    f"🔗 原始參考： [臺灣證券交易所權證專區](https://www.twse.com.tw/zh/products/securities/warrant/mops.html)"
+    f"🔗 原始參考：[臺灣證券交易所權證專區](https://www.twse.com.tw/zh/products/securities/warrant/mops.html)"
 )
 
 if df.empty:
-    st.warning("目前資料檔中沒有符合 0050 / 00631L / 00632R 的權證。")
-    st.stop()
+    df = pd.DataFrame(columns=REQUIRED_COLS)
+else:
+    for col in REQUIRED_COLS:
+        if col not in df.columns:
+            df[col] = "-"
+    if "履約開始日" not in df.columns and "發行日期" in df.columns:
+        df["履約開始日"] = df["發行日期"]
+    if "最後交易日" not in df.columns and "到期日期" in df.columns:
+        df["最後交易日"] = df["到期日期"]
+    df["標的商品"] = df["標的商品"].apply(normalize_target)
+    df = df[df["標的商品"] != ""].copy()
 
-for col in ["權證代碼", "權證名稱", "類型", "履約開始日", "出表日期", "最後交易日", "標的商品", "履約價"]:
-    if col not in df.columns:
-        df[col] = "-"
+existing_targets = [t for t in df["標的商品"].dropna().unique().tolist() if t not in BASE_TARGETS]
+target_options = BASE_TARGETS + sorted(existing_targets)
 
-targets = sorted(df["標的商品"].dropna().unique().tolist())
-selected_targets = st.multiselect("選擇標的商品", options=targets, default=targets)
+selected_targets = st.multiselect(
+    "選擇標的商品",
+    options=target_options,
+    default=BASE_TARGETS,
+)
 selected_type = st.selectbox("權證類型", ["全部 (認購+認售)", "認購", "認售"])
 view_mode = st.radio("顯示模式", ["📱 手機卡片網格", "📋 完整表格"], horizontal=True)
 
@@ -54,11 +93,11 @@ if selected_type != "全部 (認購+認售)":
 st.success(f"✅ 符合條件共 {len(filtered)} 檔權證（檔案內共 {len(df)} 檔）")
 
 if filtered.empty:
-    st.info("沒有找到符合所選條件的權證。")
+    st.info("目前所選標的或類型在這個區間內沒有符合的權證。")
     st.stop()
 
 if view_mode == "📋 完整表格":
-    st.dataframe(filtered, use_container_width=True, hide_index=True)
+    st.dataframe(filtered[REQUIRED_COLS], use_container_width=True, hide_index=True)
 else:
     cols = st.columns(2)
     for idx, row in filtered.reset_index(drop=True).iterrows():
