@@ -1,0 +1,36 @@
+name: 自動更新權證清單
+
+on:
+  schedule:
+    # 台灣時間每天早上 08:30 與下午 16:30 自動執行 (UTC+0 為 00:30 與 08:30)
+    - cron: '30 0 * * 1-5'
+    - cron: '30 8 * * 1-5'
+  workflow_dispatch: # 允許在 GitHub 網頁手動一鍵執行
+
+permissions:
+  contents: write
+
+jobs:
+  update-warrants:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取得最新程式碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Python 環境
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: 安裝套件
+        run: pip install requests beautifulsoup4 lxml
+
+      - name: 執行爬蟲更新資料
+        run: python update_data.py
+
+      - name: 自動存檔回 GitHub
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add warrants_data.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "自動更新權證資料" && git push)
