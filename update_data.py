@@ -5,9 +5,9 @@ import requests
 URL = "https://openapi.twse.com.tw/v1/opendata/t187ap37_L"
 
 TARGET_RULES = [
-    ("0050", ["0050", "元大台灣50", "台灣50"]),
-    ("00631L", ["00631L", "台灣50正2", "50正2"]),
-    ("00632R", ["00632R", "台灣50反1", "50反1"]),
+    ("0050", ["元大台灣50"]),
+    ("00631L", ["元大台灣50正2", "T50正2"]),
+    ("00632R", ["元大台灣50反1", "T50反1"]),
 ]
 
 
@@ -33,6 +33,8 @@ def fmt_roc(val):
 
 def detect_target_label(underlying):
     text = str(underlying or "").strip()
+    if "中國" in text or "A50" in text or "陸" in text:
+        return ""
     for code, keywords in TARGET_RULES:
         if any(k in text for k in keywords):
             if code == "0050" and ("正2" in text or "反1" in text):
@@ -72,10 +74,8 @@ def main():
             dt_start = parse_roc_7(start_raw)
             dt_end = parse_roc_7(end_raw)
 
-            # 1. 履約開始需在近 14 天內且不含未來日
             if dt_start is None or not (start_cutoff <= dt_start <= end_cutoff):
                 continue
-            # 2. 必須有最後交易日、不能已過期、不能開始日比到期日還晚
             if dt_end is None or dt_end < today_start or dt_start > dt_end:
                 continue
 
