@@ -43,13 +43,14 @@ def detect_target_label(underlying):
 
 def main():
     tw_now = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None)
-    cutoff = tw_now - timedelta(days=14)
+    start_cutoff = (tw_now - timedelta(days=14)).replace(hour=0, minute=0, second=0, microsecond=0)
+    end_cutoff = tw_now.replace(hour=23, minute=59, second=59, microsecond=999999)
 
     resp = requests.get(URL, timeout=30)
     resp.raise_for_status()
     data = resp.json()
 
-    matched_all = []
+    matched_all = 0
     matched_recent = []
     report_date = "-"
 
@@ -63,58 +64,61 @@ def main():
             if not target_label:
                 continue
 
+            matched_all += 1
+            start_raw = item.get("履約開始日") or ""
+            dt_start = parse_roc_7(start_raw)
+
+            # 嚴格只留近 14 天內（不抓未來日期、也不退回全部）
+            if dt_start is None or not (start_cutoff <= dt_start <= end_cutoff):
+                continue
+
             code = str(item.get("權證代號") or "").strip()
             name = str(item.get("權證簡稱") or "").strip()
             w_type_raw = str(item.get("權證類型") or "").strip()
             w_type = "認售" if ("售" in w_type_raw or "售" in name) else "認購"
-
-            start_raw = item.get("履約開始日") or ""
             strike = (
                 item.get("最新履約價格(元)/履約指數")
                 or item.get("原始履約價格(元)/履約指數")
                 or "-"
             )
 
-            row = {
-                "權證代碼": code,
-                "權證名稱": name,
-                "類型": w_type,
-                "履約開始日": fmt_roc(start_raw),
-                "出表日期": fmt_roc(item.get("出表日期")),
-                "最後交易日": fmt_roc(item.get("最後交易日")),
-                "標的商品": target_label,
-                "履約價": str(strike).strip(),
-            }
-            matched_all.append(row)
+            matched_recent.append(
+                {
+                    "權證代碼": code,
+                    "權證名稱": name,
+                    "類型": w_type,
+                    "履約開始日": fmt_roc(start_raw),
+                    "出表日期": fmt_roc(item.get("出表日期")),
+                    "最後交易日": fmt_roc(item.get("最後交易日")),
+                    "標的商品": target_label,
+                    "履約價": str(strike).strip(),
+                }
+            )
 
-            dt_start = parse_roc_7(start_raw)
-            if dt_start is not None and dt_start >= cutoff:
-                matched_recent.append(row)
-
-    has_recent = len(matched_recent) > 0
-    rows = matched_recent if has_recent else matched_all
-    rows.sort(key=lambda x: (x.get("履約開始日", ""), x.get("權證代碼", "")), reverse=True)
+    matched_recent.sort(
+        key=lambda x: (x.get("履約開始日", ""), x.get("權證代碼", "")),
+        reverse=True,
+    )
 
     period_text = (
-        f"履約開始日近14天（出表日 {report_date}）"
-        if has_recent
-        else f"近14天無新履約開始，改顯示符合標的全部（出表日 {report_date}）"
+        f"{fmt_roc(f'{start_cutoff.year-1911}{start_cutoff.month:02d}{start_cutoff.day:02d}')}"
+        f" ~ {fmt_roc(f'{tw_now.year-1911}{tw_now.month:02d}{tw_now.day:02d}')}"
+        f"（出表日 {report_date}，全標的原共 {matched_all} 檔）"
     )
 
     payload = {
         "updated_at": tw_now.strftime("%Y-%m-%d %H:%M:%S"),
         "issue_period": period_text,
         "source": "臺灣證券交易所 OpenAPI (t187ap37_L)",
-        "total_matched_all": len(matched_all),
-        "total_matched_recent": len(matched_recent),
-        "count": len(rows),
-        "warrants": rows,
+        "total_matched_all": matched_all,
+        "count": len(matched_recent),
+        "warrants": matched_recent,
     }
 
     with open("warrants_data.json", "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
-    print(f"ALL={len(matched_all)} RECENT={len(matched_recent)} SAVED={len(rows)}")
+    print(f"ALL={matched_all} RECENT={len(matched_recent)}")
 
 
 if __name__ == "__main__":
